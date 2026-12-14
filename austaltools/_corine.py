@@ -109,8 +109,8 @@ HTTP_TIMEOUT = 30
 """Timeout for web requests in seconds."""
 HTTP_RETRIES = 2
 """Number of attempts per endpoint before trying the next one."""
-HTTP_METHOD = 'GET'
-"""HTTP method for queries to the map service ('GET' or 'POST')."""
+EEA_OUTAGE_MARKER = 'Temporary disruption to European Environment Agency'
+"""Text identifying the EEA's outage page (served with HTTP 503)."""
 
 HTTP_HEADERS = {
     # Many servers reject urllib's default "Python-urllib/3.x"
@@ -242,37 +242,36 @@ def _post_json(path: str, params: dict) -> dict | None:
     :param params: form parameters
     :return: decoded JSON or None if all endpoints failed
     """
-    query = urllib.parse.urlencode(params)
+    data = urllib.parse.urlencode(params).encode('ascii')
     for base in REST_API_URLS:
         url = base.rstrip('/') + '/' + path.lstrip('/')
         for attempt in range(HTTP_RETRIES):
-            # GET is what browsers and ArcGIS clients use; some
-            # firewalls in front of ArcGIS Server reject POST queries.
-            if HTTP_METHOD == 'GET':
-                req = urllib.request.Request(url=url + '?' + query,
-                                             method='GET',
-                                             headers=HTTP_HEADERS)
-            else:
-                req = urllib.request.Request(url=url,
-                                             data=query.encode('ascii'),
-                                             method='POST',
-                                             headers=HTTP_HEADERS)
+            req = urllib.request.Request(url=url, data=data, method='POST',
+                                         headers=HTTP_HEADERS)
             try:
                 with urllib.request.urlopen(req,
                                             timeout=HTTP_TIMEOUT) as resp:
                     res_data = json.loads(resp.read().decode('utf-8'))
             except urllib.error.HTTPError as e:
+                if e.code == 503:
+                    try:
+                        body = e.read(2000).decode('utf-8', 'replace')
+                    except Exception:
+                        body = ''
+                    if EEA_OUTAGE_MARKER in body:
+                        logger.error("EEA map services are currently down "
+                                     "(outage on the EEA side), "
+                                     "try again later")
+                    else:
+                        logger.error(f"CORINE lookup at {url} failed: "
+                                     f"service temporarily unavailable "
+                                     f"(HTTP 503), try again later")
+                    # all endpoints are behind the same infrastructure:
+                    # neither retrying nor the next endpoint will help
+                    return None
                 logger.warning(f"CORINE lookup at {url} failed: the server "
                                f"returned the error code: "
                                f"{e.code} ('{e.reason}')")
-                try:
-                    body = e.read(500).decode('utf-8', 'replace')
-                except Exception:
-                    body = ''
-                logger.debug(f"... response server: "
-                             f"{e.headers.get('Server')}, "
-                             f"via: {e.headers.get('Via')}, "
-                             f"body: {body!r}")
                 if e.code in (401, 403, 404):
                     break  # retrying the same host will not help
             except urllib.error.URLError as e:
