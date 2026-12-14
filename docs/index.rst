@@ -122,7 +122,7 @@ The surface roughness length is determined from land-cover classes
 around the position:
 
 - If austaltools knows the location of an AUSTAL installation
-  (run ``austaltools austal`` to set it) and the file ``z0-gk.dmna``
+  (run ``configure-austaltools austal -p <dir>`` to set it) and the file ``z0-gk.dmna``
   is present there, the CORINE inventory distributed with AUSTAL
   is used. This works offline.
 - Otherwise, the land-cover classes are looked up online from the
