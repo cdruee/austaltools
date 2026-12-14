@@ -5,6 +5,10 @@ References
 .. [AST31] Ingenieurbüro Janicke, 2021:
     AUSTAL – Programmbeschreibung zu Version 3.1.
     Umweltbundesamt, Dessau-Roßlau, Germany
+.. [CLC2018] European Union, Copernicus Land Monitoring Service, 2020:
+    CORINE Land Cover 2018 (vector/raster 100 m), Europe, 6-yearly,
+    version 2020_20u1. European Environment Agency (EEA),
+    https://doi.org/10.2909/960998c1-1870-4e82-8051-6485205ebbac.
 .. [DIN1991] DIN (1995)
     Nationaler Anhang - National festgelegte Parameter -
     Eurocode 1: Einwirkungen auf Tragwerke - Teil 1-4:

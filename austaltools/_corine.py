@@ -17,7 +17,13 @@ Two sources are supported:
   that do not have the AUSTAL file installed
 
 ``auto`` tries ``austal`` first and falls back to ``web``.
+
+The web service provides CORINE Land Cover 2018 [CLC2018]_.
 """
+# postpone evaluation of annotations, so that ``np.ndarray`` in
+# signatures does not fail when numpy is not imported (BUILDING_SPHINX)
+from __future__ import annotations
+
 import json
 import logging
 import os
