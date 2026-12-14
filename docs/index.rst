@@ -88,6 +88,17 @@ under various other licenses:
 
 See files containing `LICENSE.*` for the individual licence texts.
 
+Land-cover classes used to determine the surface roughness length
+are looked up, if no local AUSTAL installation is available,
+from CORINE Land Cover 2018 [CLC2018]_ provided by the
+European Union's Copernicus Land Monitoring Service (CLMS),
+which is free, full and open under the
+`CLMS data policy <https://land.copernicus.eu/en/data-policy>`_.
+When publishing results that are based on these data,
+credit the source, e.g.:
+"Generated using European Union's Copernicus Land Monitoring
+Service information; https://doi.org/10.2909/960998c1-1870-4e82-8051-6485205ebbac".
+
 ****************************************
 Provide input for AUSTAL (or AUSTAL2000)
 ****************************************
@@ -106,6 +117,19 @@ It calls the ``weather`` and ``terrain`` sub-commands internally,
 selecting standard options (year and data sources configured in the
 ``simple`` section of the configuration file, see
 :doc:`configure-austaltools`).
+
+The surface roughness length is determined from land-cover classes
+around the position:
+
+- If austaltools knows the location of an AUSTAL installation
+  (run ``austaltools austal`` to set it) and the file ``z0-gk.dmna``
+  is present there, the CORINE inventory distributed with AUSTAL
+  is used. This works offline.
+- Otherwise, the land-cover classes are looked up online from the
+  CORINE Land Cover web service of the European Environment Agency
+  (EEA). This needs internet access, and the lookup fails while
+  the EEA services are unavailable; austaltools then reports this
+  and no roughness length can be determined.
 
 Its full command-line options are documented as part of the
 ``simple`` sub-command in :doc:`austaltools`.
