@@ -1874,8 +1874,13 @@ def main(args):
             dmin = 0.
         scale = (dmin, dmax)
 
+        if args['topo']:
+            topo_path = os.path.join(working_dir, "zg00.dmna")
+        else:
+            topo_path = None
+
         _plotting.common_plot(args, dat=dat_dict, mark=pos_dict,
-                              scale=scale)
+                              topo=topo_path, scale=scale)
     else:
         logger.info('nothing selected, skipping plot')
 
@@ -1925,7 +1930,11 @@ def add_options(subparsers):
                                '`file` reads reference profile from '
                                ' file `Ref1d.dat`.\n'
                                'Defaults to `standard`')
-    pars_eap.add_argument('-z', '--height',
+    pars_eap.add_argument('-t', '--topo',
+                          action='store_true',
+                          help='show topograpy isolines ovelay.'
+                          )
+    pars_eap.add_argument('-reference information z', '--height',
                           metavar='METERS',
                           nargs='?',
                           default=None,

@@ -99,7 +99,9 @@ class DWDStationinfo():
         if stationfile is None:
             stationfile = os.path.join(_storage.DIST_AUX_FILES,
                                        'dwd_stationlist.json')
-
+        if not os.path.isfile(stationfile):
+                raise FileNotFoundError(f'{stationfile} is not a file '
+                                        f'or does not exist')
         logging.info('dwd station data from; %s' % stationfile)
         with open(stationfile, mode='r') as f:
             self.data = pd.read_json(f, orient='index')
