@@ -27,11 +27,17 @@ austaltools
    :prog: austaltools
 
    compare-weather
-        Compare two weather timeseries by running a synthetic,
+        `compare-weather` runs a synthetic,
         flat-terrain AUSTAL dispersion model for each and measuring
         the overlap of their above-threshold areas.
         See :doc:`api_commands` for the full details (threshold
         selection, ``--no-parallel``, ``--keep-files``, plotting).
+
+   eap
+        `eap` implements a boundary-layer wind profile
+        according to VDI 3783 Part 8:2017-04 ([VDI3783p8]_) that
+        differs from the implementation in :py:mod:`meteolib`.
+        For a details see: :doc:`eap`
 
    fill-timeseries (ft)
         Detailed userguide see: :doc:`fill-timeseries`

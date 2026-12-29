@@ -16,6 +16,12 @@ except ImportError:
     except ImportError:
         sys.exit(1)
 
+# ANSI colour escape sequences leaking into your Sphinx documentation
+# after upgrading to Python 3.14, the cause is that
+# argparse now supports coloured help output but sphinx-argparse not yet.
+os.environ["PYTHON_COLORS"] = "0"
+os.environ["NO_COLOR"] = "1"
+
 # If extensions (or modules to document with autodoc) are in another directory,
 # add these directories to sys.path here. If the directory is relative to the
 # documentation root, use os.path.abspath to make it absolute, like shown here.
