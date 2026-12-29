@@ -64,6 +64,7 @@ if os.environ.get('BUILDING_SPHINX', 'false') == 'false':
 # Constants
 KAPPA = 0.4  # von Kármán constant
 F_C = 1.1e-4  # Coriolis parameter at mid-latitudes (rad/s)
+VDI_ALPHA = 0.3  # parameter alpha in VDI 3783 Part 8 (2017), Eq. (36)
 
 # VDI
 VDI_GEOSTROPIC_WIND = [1.6, 2.5, 7.8, 5.6, 4.2, 3.8]
@@ -174,6 +175,13 @@ def same_sense_rotation(val, ref):
     def angdiff(ang: np.ndarray) -> np.ndarray:
         """Calculate angular differences wrapped to [-180, 180]."""
         return (np.diff(ang) + 180) % 360 - 180
+
+    # If the reference directions cover the full circle, the step from the
+    # last direction back to the first one is a rotation like all others.
+    ref_closed = angdiff(np.append(ref, ref[0]))
+    if len(ref) > 2 and np.isclose(abs(np.sum(ref_closed)), 360.):
+        ref = np.append(ref, ref[0])
+        val = np.append(val, val[0])
 
     val_diff = np.sign(angdiff(val))
     ref_diff = np.sign(angdiff(ref))
@@ -340,8 +348,9 @@ def calc_quality_measure(u_grid, v_grid, u_ref, v_ref,
     if not (np.shape(u_grid) == np.shape(v_grid)):
         raise ValueError('wind grid shapes do not match')
     nx, ny, nz, nstab, ndir = np.shape(u_grid)
+    # nz_eval: number of levels to evaluate (maxlev itself is included)
     if 0 <= maxlev < nz:
-        nz_eval = maxlev
+        nz_eval = maxlev + 1
     else:
         nz_eval = nz
     # check if reference wind grid sizes do match:
@@ -374,7 +383,7 @@ def calc_quality_measure(u_grid, v_grid, u_ref, v_ref,
                                 desc="do quality measure "):
         iz = ibar // nstab
         istab = ibar % nstab
-        if iz <= nz_eval:
+        if iz < nz_eval:
             ff_ref, dd_ref = meteolib.wind.uv2dir(u_ref[iz, istab, :],
                                                   v_ref[iz, istab, :])
             logger.debug('lvl: %4.0f, AK: %1i' % (iz, istab))
@@ -391,7 +400,7 @@ def calc_quality_measure(u_grid, v_grid, u_ref, v_ref,
                             keep[ix, iy, iz, istab, :] = np.nan
                         elif not same_sense_rotation(dd_val, dd_ref):
                             keep[ix, iy, iz, istab, :] = np.nan
-    for iz in range(nz_eval + 1, nz):
+    for iz in range(nz_eval, nz):
         keep[:, :, iz, :, :] = np.nan
     u_keep = u_grid * keep
     v_keep = v_grid * keep
@@ -411,7 +420,7 @@ def calc_quality_measure(u_grid, v_grid, u_ref, v_ref,
     korr = float(2 * nstab * ndir)
     gd = np.full((nx, ny, nz), np.nan)
     for iz in range(nz):
-        if iz <= nz_eval:
+        if iz < nz_eval:
             for iy in range(ny):
                 for ix in range(nx):
                     cov_wr = sumwr[ix, iy, iz] - (
@@ -1074,7 +1083,8 @@ def calc_vdi3783_8(levels: list, dirs: list, z0: float = None,
             .. math::
             
                 u_1(z) = \\frac{u_*}{\\kappa} \\left[ \\ln\\frac{z}{z_0} -
-                         \\psi_m\\left(\\frac{z}{L}\\right) \\right]
+                         \\psi_m\\left(\\frac{z}{L}\\right) +
+                         \\psi_m\\left(\\frac{z_0}{L}\\right) \\right]
             
             and linear direction turning with gradient :math:`a = -0.2 A`.
         
@@ -1134,8 +1144,8 @@ def calc_vdi3783_8(levels: list, dirs: list, z0: float = None,
             # Calculate friction velocity iteratively to match u_a at h_a
             u_star, A, a = _calc_u_star_from_vg(h1, u_a, h_a, z0, L, h_m)
 
-            # Create diabatic wind profile object with calculated u_star
-            wind_profile = meteolib.wind.DiabaticWind(
+            # Create surface layer profile object with calculated u_star
+            wind_profile = _VdiSurfaceWind(
                 ust=u_star,
                 z0=z0,
                 LOb=L
@@ -1143,7 +1153,7 @@ def calc_vdi3783_8(levels: list, dirs: list, z0: float = None,
         else:
             # Reference height is in lower (surface) layer:
             # Calculate u_star directly from u_a at h_a
-            wind_profile = meteolib.wind.DiabaticWind(
+            wind_profile = _VdiSurfaceWind(
                 u=u_a,
                 z=h_a,
                 z0=z0,
@@ -1185,7 +1195,74 @@ def calc_vdi3783_8(levels: list, dirs: list, z0: float = None,
     return u_ref, v_ref
 
 
-def _calc_u_star_from_vg(h1, u_a, h_a, z0, L, h_m, alpha=None):
+def _vdi_phi_m(zeta):
+    """
+    Dimensionless wind shear according to VDI 3783 Part 8 (2017).
+
+    Limit of Equation (36) for :math:`h_m \\to \\infty`, see
+    Equation (A7). The constants (5 and 15) differ from those used by
+    :func:`meteolib.wind.phi_m` (6.0 and 19.3, Högström 1988).
+
+    :param zeta: Stability parameter z/L.
+    :type zeta: float
+    :returns: Dimensionless wind shear.
+    :rtype: float
+    """
+    if zeta >= 0:
+        phi = 1. + 5. * zeta
+    else:
+        phi = (1. - 15. * zeta) ** (-0.25)
+    return phi
+
+class _VdiSurfaceWind:
+    """
+    Wind speed in the lower layer according to VDI 3783 Part 8 (2017),
+    Equations (A3) to (A6).
+
+    Either ``ust`` or both ``u`` and ``z`` must be given.
+
+    :param z0: Roughness length (m).
+    :type z0: float
+    :param LOb: Obukhov length (m).
+    :type LOb: float
+    :param ust: Friction velocity (m/s).
+    :type ust: float or None, optional
+    :param u: Wind speed (m/s) at height ``z``.
+    :type u: float or None, optional
+    :param z: Height above ground (m), where ``u`` is prescribed.
+    :type z: float or None, optional
+    """
+    def __init__(self, z0, LOb, ust=None, u=None, z=None):
+        self.z0 = z0
+        self.LOb = LOb
+        if ust is None:
+            ust = KAPPA * u / self._shape(z)
+        self.ust = ust
+
+    def _shape(self, z):
+        # expression in braces in Equation (A3)
+        log = np.log(z / self.z0)
+        if self.LOb >= 0:
+            return log + 5. * (z - self.z0) / self.LOb
+        x = (1. - 15. * z / self.LOb) ** 0.25
+        x0 = (1. - 15. * self.z0 / self.LOb) ** 0.25
+        psi = (np.log(((1. + x) / (1. + x0)) ** 2 *
+                      (1. + x ** 2) / (1. + x0 ** 2)) -
+               2. * (np.arctan(x) - np.arctan(x0)))
+        return log - psi
+
+    def u(self, z):
+        """Wind speed (m/s) at height z (m), zero at and below z0."""
+        if z <= self.z0:
+            return 0.
+        return self.ust / KAPPA * self._shape(z)
+
+    def gradu(self, z):
+        """Vertical gradient (1/s) of the wind speed, Equation (A7)."""
+        return self.ust * _vdi_phi_m(z / self.LOb) / (KAPPA * z)
+
+
+def _calc_u_star_from_vg(h1, u_a, h_a, z0, L, h_m):
     """
     Calculate friction velocity from wind speed at reference height.
 
@@ -1205,8 +1282,6 @@ def _calc_u_star_from_vg(h1, u_a, h_a, z0, L, h_m, alpha=None):
     :type L: float
     :param h_m: Mixing layer height (m).
     :type h_m: float
-    :param alpha: Parameter for h1 calculation. Default is 1.0.
-    :type alpha: float or None, optional
     :returns: A tuple containing:
     
         - **u_star** (*float*) -- Friction velocity (m/s).
@@ -1217,15 +1292,8 @@ def _calc_u_star_from_vg(h1, u_a, h_a, z0, L, h_m, alpha=None):
     .. note::
         The iteration adjusts :math:`u_*` until the calculated wind speed
         at :math:`h_a` matches the prescribed value within tolerance
-        (1e-6 m/s) or maximum 20 iterations.
+        (1e-6 m/s) or maximum 100 iterations.
     """
-    if alpha is None:
-        alpha = 1.0
-
-    zeta_h1 = h1 / L if np.abs(L) < 1e9 else 0.0
-    psi_m_h1 = meteolib.wind.psi_m(zeta_h1)
-    phi_m_h1 = meteolib.wind.phi_m(zeta_h1)
-
     # Initial guess using neutral log profile
     u_star = KAPPA * u_a / np.log(h_a / z0)
     A = None
@@ -1233,15 +1301,16 @@ def _calc_u_star_from_vg(h1, u_a, h_a, z0, L, h_m, alpha=None):
     # Assume wind at h_a aligned with u-axis (only interested in magnitude)
     alpha_a = 0
 
-    for _ in range(20):
+    for _ in range(100):
         # Calculate K, A, a from current u_star
         K = _calc_Km(h1, u_star, L, h_m)
         A = np.sqrt(np.abs(F_C) / (2 * K))
         a = -0.2 * A
 
         # Wind speed at h1 from surface layer formula (A3)
-        u1_h1 = (u_star / KAPPA) * (np.log(h1 / z0) - psi_m_h1)
-        du1_dz_h1 = u_star * phi_m_h1 / (KAPPA * h1)
+        surface_wind = _VdiSurfaceWind(z0=z0, LOb=L, ust=u_star)
+        u1_h1 = surface_wind.u(h1)
+        du1_dz_h1 = surface_wind.gradu(h1)
 
         # Direction at h1 (A10, A11)
         c1 = np.cos(alpha_a + a * (h1 - h_a))
@@ -1285,7 +1354,8 @@ def _calc_h1(L, h_m, alpha=None):
     :type L: float
     :param h_m: Mixing layer height (m).
     :type h_m: float
-    :param alpha: Empirical parameter. Default is 1.0.
+    :param alpha: Parameter of the diffusion coefficient profile,
+        Equation (36). Default is :data:`VDI_ALPHA` (0.3).
     :type alpha: float or None, optional
     :returns: Layer interface height (m).
     :rtype: float
@@ -1304,7 +1374,7 @@ def _calc_h1(L, h_m, alpha=None):
             h_1 = \\frac{h_m}{12 \\alpha}
     """
     if alpha is None:
-        alpha = 1.0
+        alpha = VDI_ALPHA
 
     if L >= 0:
         if L > 1e9:  # neutral limit
@@ -1315,11 +1385,11 @@ def _calc_h1(L, h_m, alpha=None):
         return h_m / (12 * alpha)
 
 
-def _calc_Km(z, u_star, L, h_m):
+def _calc_Km(z, u_star, L, h_m, alpha=None):
     """
-    Calculate eddy diffusivity for momentum at height z.
+    Calculate the diffusion coefficient for momentum at height z.
 
-    Implements Equation (36) / (A20) from VDI 3783 Part 8.
+    Implements Equation (36) from VDI 3783 Part 8 (2017).
 
     :param z: Height above ground (m).
     :type z: float
@@ -1329,27 +1399,35 @@ def _calc_Km(z, u_star, L, h_m):
     :type L: float
     :param h_m: Mixing layer height (m).
     :type h_m: float
-    :returns: Eddy diffusivity (m²/s), minimum value 0.1 m²/s.
+    :param alpha: Parameter alpha. Default is :data:`VDI_ALPHA` (0.3).
+    :type alpha: float or None, optional
+    :returns: Eddy diffusivity (m²/s).
     :rtype: float
 
     .. note::
-        The eddy diffusivity is calculated as:
-        
+        For stable and neutral stratification (z/L >= 0):
+
         .. math::
-        
-            K_m = \\frac{\\kappa u_* z}{\\phi_m(z/L)} \\left(1 - \\frac{z}{h_m}\\right)
-        
-        where :math:`\\phi_m` is the dimensionless wind shear from
-        Monin-Obukhov similarity theory.
+
+            K_m = \\kappa u_* z \\frac{1}{1 + 5 z/L} e^{-6 \\alpha z/h_m}
+
+        For unstable stratification (z/L < 0):
+
+        .. math::
+
+            K_m = \\kappa u_* z \\left[ e^{-24 \\alpha z/h_m} +
+                  15 \\left(\\frac{-z}{L}\\right)
+                  \\left(1 - 0.8 \\frac{z}{h_m}\\right)^8 \\right]^{1/4}
     """
-    zeta = z / L if np.abs(L) < 1e9 else 0.0
-    phi_m = meteolib.wind.phi_m(zeta)
-
-    z_eff = min(z, h_m)
-    Km = KAPPA * u_star * z_eff / phi_m * (1 - z_eff / h_m)
-    Km = max(Km, 0.1)
-
-    return Km
+    if alpha is None:
+        alpha = VDI_ALPHA
+    zeta = z / L
+    if zeta >= 0:
+        shape = np.exp(-6. * alpha * z / h_m) / (1. + 5. * zeta)
+    else:
+        shape = (np.exp(-24. * alpha * z / h_m) -
+                 15. * zeta * (1. - 0.8 * z / h_m) ** 8) ** 0.25
+    return KAPPA * u_star * z * shape
 
 
 def _calc_ekman_layer(z, h1, wind_profile, L, dd_ref, a, h_ref, A):
@@ -1363,7 +1441,7 @@ def _calc_ekman_layer(z, h1, wind_profile, L, dd_ref, a, h_ref, A):
     :param h1: Layer interface height (m).
     :type h1: float
     :param wind_profile: Surface layer wind profile object.
-    :type wind_profile: meteolib.wind.DiabaticWind
+    :type wind_profile: _VdiSurfaceWind
     :param L: Obukhov length (m).
     :type L: float
     :param dd_ref: Reference wind direction (degrees, meteorological convention).
@@ -1398,12 +1476,8 @@ def _calc_ekman_layer(z, h1, wind_profile, L, dd_ref, a, h_ref, A):
     """
     # Values at h1
     u1_h1 = wind_profile.u(h1)
-    u_star = wind_profile.ust
-
-    # Derivative du1/dz at h1 using phi_m (A7)
-    zeta_h1 = h1 / L if np.abs(L) < 1e9 else 0.0
-    phi_m_h1 = meteolib.wind.phi_m(zeta_h1)
-    du1_dz_h1 = u_star * phi_m_h1 / (KAPPA * h1)
+    # Derivative du1/dz at h1 (A7)
+    du1_dz_h1 = wind_profile.gradu(h1)
 
     # Direction at h1 (meteorological convention)
     dd_h1 = dd_ref - np.rad2deg(a * (h1 - h_ref))
@@ -1874,8 +1948,13 @@ def main(args):
             dmin = 0.
         scale = (dmin, dmax)
 
+        if args['topo']:
+            topo_path = os.path.join(working_dir, "zg00.dmna")
+        else:
+            topo_path = None
+
         _plotting.common_plot(args, dat=dat_dict, mark=pos_dict,
-                              scale=scale)
+                              topo=topo_path, scale=scale)
     else:
         logger.info('nothing selected, skipping plot')
 
@@ -1925,7 +2004,11 @@ def add_options(subparsers):
                                '`file` reads reference profile from '
                                ' file `Ref1d.dat`.\n'
                                'Defaults to `standard`')
-    pars_eap.add_argument('-z', '--height',
+    pars_eap.add_argument('-t', '--topo',
+                          action='store_true',
+                          help='show topograpy isolines ovelay.'
+                          )
+    pars_eap.add_argument('-reference information z', '--height',
                           metavar='METERS',
                           nargs='?',
                           default=None,

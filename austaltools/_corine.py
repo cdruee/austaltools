@@ -134,7 +134,7 @@ def corine_file_help():
     print(f"To use AUSTALs built-in CORINE landuse file, "
           f"you must tell {__title__} where to find the "
           f"AUSTAL installation.")
-    print(f"Run `{__title__} austal` to tell {__title__} "
+    print(f"Run `configure-{__title__} austal -p <dir>` to tell {__title__} "
           f"the location.")
     print(f"{__title__} uses the Gauss-Krüger version of "
           f"the land use file, i.e. you need the file "

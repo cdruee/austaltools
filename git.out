@@ -1,7 +1,10 @@
 Auto-merging austaltools/_corine.py
-Auto-merging austaltools/simple.py
+Auto-merging austaltools/_fetch_dwd.py
+Auto-merging austaltools/_storage.py
+Auto-merging austaltools/eap.py
+Auto-merging austaltools/input_weather.py
+Auto-merging austaltools/transform.py
 Auto-merging docs/index.rst
-Auto-merging docs/install.rst
-Auto-merging docs/references.rst
+Auto-merging tests/test_eap.py
 Automatic merge went well; stopped before committing as requested
 Squash commit -- not updating HEAD

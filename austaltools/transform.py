@@ -156,13 +156,8 @@ def main(args):
             raise ValueError(f'internal error rs={rs}')
 
     if dwd is not None:
-        storage_dwd = _datasets.dataset_get("DWD").path
-        if storage_dwd is None:
-
-            raise ValueError("Dataset DWD is not available, "
-                       "download or assemble it.")
         station = int(dwd)
-        with _fetch_dwd.DWDStationinfo(storage_dwd) as si:
+        with _fetch_dwd.DWDStationinfo() as si:
             lat, lon, ele = si.position(station)
         rechts, hoch = _geo.ll2gk(lat, lon)
         east, north = _geo.ll2ut(lat, lon)

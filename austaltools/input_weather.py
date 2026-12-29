@@ -1548,6 +1548,7 @@ def austal_weather(args, return_data_frame: bool = False):
 
     if args.get('read-extracted', None) is not None:
         csv_name = args['read-extracted']
+        print(f'reading weather data: {csv_name}')
         lat, lon, ele, ha, z0, source, stat_nam, obs = \
             _tools.read_extracted_weather(csv_name)
 
@@ -1569,6 +1570,7 @@ def austal_weather(args, return_data_frame: bool = False):
         source = args.get('source', None)
         if source is None:
             source = _datasets.SOURCES_WEATHER[0]
+        print(f'reading weather data: {source}-{year}')
         if source == "ERA5":
             wind_variant = args.get('wind-variant', None)
             obs, z0, ha = get_era5_weather(lat, lon, year, wind_variant)

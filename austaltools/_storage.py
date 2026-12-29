@@ -141,15 +141,17 @@ def find_writeable_storage(locs: str = None,
 
 def read_config(locs: str = None) -> dict:
     if locs is None:
-        # user files override centrally installed files -> reversed
-        locs = reversed(STORAGE_LOCATIONS)
+        # read central files first, so that user files (read later)
+        # override them: STORAGE_LOCATIONS is ordered central -> local
+        locs = STORAGE_LOCATIONS
     config = {}
     for loc in locs:
         if os.path.exists(os.path.join(loc, CONFIG_FILE)):
             logger.debug(f"found config file at {loc}")
             with open(os.path.join(loc, CONFIG_FILE), 'r') as f:
                 file_contents = yaml.safe_load(f)
-            config.update(file_contents)
+            if isinstance(file_contents, dict):  # empty file -> None
+                config.update(file_contents)
     return config
 
 # -------------------------------------------------------------------------
