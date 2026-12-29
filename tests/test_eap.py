@@ -151,6 +151,15 @@ class TestSameSenseRotation(unittest.TestCase):
         result = eap.same_sense_rotation(val, ref)
         self.assertTrue(result)
 
+    def test_full_circle_includes_last_to_first(self):
+        """Step from the last back to the first direction is checked, too."""
+        ref = np.array([90., 180., 270., 360.])
+        self.assertTrue(eap.same_sense_rotation(
+            np.array([100., 190., 250., 10.]), ref))
+        # turns clockwise in each step but back by 110 deg in the last one
+        self.assertFalse(eap.same_sense_rotation(
+            np.array([100., 190., 200., 210.]), ref))
+
 
 class TestContiguousAreas(unittest.TestCase):
     """Tests for the contiguous_areas function."""
@@ -375,6 +384,69 @@ class TestInterpolateWind(unittest.TestCase):
 
         self.assertEqual(u_out[0], 0.0)
         self.assertEqual(v_out[0], 0.0)
+
+
+class TestVdi3783Part8(unittest.TestCase):
+    """Tests for the wind profiles after VDI 3783 Part 8 (2017)."""
+
+    CASES = [(13., 250.), (59., 250.), (840., 800.),
+             (-88., 800.), (-36., 1100.), (-15., 1100.)]
+    Z0 = 0.1
+
+    def test_surface_wind_constructors_agree(self):
+        for lob, _ in self.CASES:
+            ref = eap._VdiSurfaceWind(z0=self.Z0, LOb=lob, ust=0.3)
+            prof = eap._VdiSurfaceWind(z0=self.Z0, LOb=lob, u=ref.u(8.), z=8.)
+            self.assertAlmostEqual(prof.ust, 0.3)
+            self.assertAlmostEqual(ref.u(self.Z0), 0.)
+
+    def test_surface_wind_known_values(self):
+        """u for u*=0.4, z=10 m, z0=0.1 m, from numerical integration of (A7)."""
+        for lob, expected in ((50., 5.595170), (-50., 4.170520)):
+            prof = eap._VdiSurfaceWind(z0=0.1, LOb=lob, ust=0.4)
+            self.assertAlmostEqual(prof.u(10.), expected, places=5)
+
+    def test_surface_wind_gradient_follows_from_km(self):
+        """Equation (A7): du/dz = u*^2 / Km(z; hm -> infinity)."""
+        for lob, _ in self.CASES:
+            prof = eap._VdiSurfaceWind(z0=self.Z0, LOb=lob, ust=0.3)
+            num = (prof.u(8.001) - prof.u(7.999)) / 0.002
+            km = eap._calc_Km(8., 0.3, lob, 1.e12)
+            self.assertAlmostEqual(prof.gradu(8.) / num, 1., places=5)
+            self.assertAlmostEqual(0.3 ** 2 / km / num, 1., places=5)
+
+    def test_h1_is_half_the_height_of_maximum_km(self):
+        """Definition above Equation (A19); L < 0: limit of large |L|."""
+        z = np.linspace(0.05, 800., 160001)
+        for lob, h_m in ((13., 250.), (59., 250.), (840., 800.),
+                         (-1.e9, 800.)):
+            km = [eap._calc_Km(x, 0.3, lob, h_m) for x in z[::10]]
+            self.assertAlmostEqual(eap._calc_h1(lob, h_m),
+                                   z[::10][int(np.argmax(km))] / 2.,
+                                   delta=0.1)
+
+    def _profile(self, levels, **kw):
+        with patch.object(eap, "write_ref"):
+            u, v = eap.calc_vdi3783_8(levels, [270.], z0=self.Z0, **kw)
+        return u[:, :, 0], v[:, :, 0]
+
+    def test_prescribed_speed_is_met(self):
+        for u_a, h_a in ((3., 5.), (3., 10.), (5., 250.)):
+            u, v = self._profile([h_a], u_a_classes=[u_a] * 6,
+                                 h_a_classes=[h_a] * 6)
+            np.testing.assert_allclose(np.hypot(u, v), u_a, rtol=1e-4)
+
+    def test_close_to_numerical_solution(self):
+        """Compare with a numerical solution of Equations (34) to (36),
+        driven by the wind speeds of VDI 3783 Part 16 (z0 = 0.1 m)."""
+        numerical = np.array([          # rows: 10, 20.5, 50, 100, 200 m
+            [0.98, 1.28, 3.66, 3.47, 2.75, 2.57],
+            [1.34, 1.62, 4.27, 3.90, 3.05, 2.83],
+            [1.71, 2.19, 5.08, 4.36, 3.37, 3.09],
+            [1.61, 2.63, 5.81, 4.67, 3.57, 3.26],
+            [1.60, 2.56, 6.68, 4.95, 3.75, 3.41]])
+        u, v = self._profile([10., 20.5, 50., 100., 200.])
+        np.testing.assert_allclose(np.hypot(u, v), numerical, rtol=0.10)
 
 
 class TestModuleConstants(unittest.TestCase):
